@@ -1,185 +1,155 @@
 #import "Tweak.h"
 
-%group MitsuhaVisuals
+static MSHFConfig *config;
+static NSData *lastArtworkData;
+static __weak AVAsset *lastVideoAsset;
+/// Reads covers and videos one after the other, so that the newest color comes last.
+static dispatch_queue_t artworkQueue;
 
-MSHFConfig *config = NULL;
+static void MSHFSetArtworkColor(UIColor *(^average)(void)) {
+    dispatch_async(artworkQueue, ^{
+        UIColor *color = average();
+        if (color) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                config.artworkColor = color;
+            });
+        }
+    });
+}
+
+/// Spotify's own code doesn't count on the main thread here either.
+static void MSHFReadVideoColor(SPTVideoDisplayView *view) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AVAsset *asset = [view player].currentItem.asset;
+        if (!asset || asset == lastVideoAsset) {
+            return;
+        }
+        lastVideoAsset = asset;
+        MSHFSetArtworkColor(^UIColor * {
+            AVAssetImageGenerator *generator =
+                [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+            generator.maximumSize = CGSizeMake(64, 64);
+            CGImageRef frame = [generator copyCGImageAtTime:kCMTimeZero actualTime:nil error:nil];
+            UIColor *color = frame ? MSHFAverageColorOfImage(frame) : nil;
+            CGImageRelease(frame);
+            return color;
+        });
+    });
+}
+
+%group ArtworkColor
 
 %hook MPNowPlayingInfoCenterArtworkContext
 
 - (void)setArtworkData:(NSData *)data {
-
-	%orig;
-    [config colorizeView:[UIImage imageWithData:data]];
+    %orig;
+    if (!data) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // Spotify sets it again without a change. A video's color has to survive that.
+        if (![lastArtworkData isEqualToData:data]) {
+            lastArtworkData = data;
+            MSHFSetArtworkColor(^{
+                return MSHFAverageColorOfImageData(data);
+            });
+        }
+    });
 }
 %end
 
 %hook SPTVideoDisplayView
+
+// refreshVideoRect -> refreshVideoRect: before Spotify 9.0.48
 - (void)refreshVideoRect {
     %orig;
+    MSHFReadVideoColor(self);
+}
 
-    AVPlayer *displayView = [self player];
-    AVAsset *asset = displayView.currentItem.asset;
-
-    AVAssetImageGenerator* generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-    generator.appliesPreferredTrackTransform = YES;
-    CGImageRef copiedImage = [generator copyCGImageAtTime:CMTimeMake(0, 1)
-                                                actualTime:nil
-                                                     error:nil];
-    if (copiedImage) {
-        UIImage *image = [UIImage imageWithCGImage:copiedImage];
-        CGImageRelease(copiedImage);
-        [config colorizeView:image];
-    }
+- (void)refreshVideoRect:(CGRect)rect {
+    %orig;
+    MSHFReadVideoColor(self);
 }
 
 %end
 
+%end
+
+%group MitsuhaVisuals
+
 %hook SPTNowPlayingViewController
-
-%property (retain,nonatomic) MSHFView *mshfview;
-
-
-- (instancetype)init {
-    
-    self = %orig;
-
-    if (self) {
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMitsuhaApplicationState:) name:UIApplicationDidBecomeActiveNotification object:nil];
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMitsuhaApplicationState:) name:UIApplicationDidEnterBackgroundNotification object:nil];
-    }
-    
-    return self;
-}
 
 %new
 - (void)handleMitsuhaApplicationState:(NSNotification *)notification {
     if ([notification.name isEqualToString:UIApplicationDidBecomeActiveNotification]) {
-        [[config view] start];
-        
+        // The player may be closed.
+        if ([self viewIfLoaded].window) {
+            [[config view] start];
+        }
     } else {
         [[config view] stop];
     }
 }
 
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidEnterBackgroundNotification object:nil];
+-(void)viewDidLoad {
     %orig;
+
+    // Not in an initializer: which one Spotify calls differs between versions.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMitsuhaApplicationState:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMitsuhaApplicationState:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+
+    UIView *container = [self view];
+    MSHFView *waveView = config.view ?: [config initializeViewWithFrame:CGRectZero];
+    waveView.translatesAutoresizingMaskIntoConstraints = NO;
+    [container insertSubview:waveView atIndex:1];
+    [NSLayoutConstraint activateConstraints:@[
+        [waveView.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
+        [waveView.trailingAnchor constraintEqualToAnchor:container.trailingAnchor],
+        [waveView.bottomAnchor constraintEqualToAnchor:container.bottomAnchor],
+        [waveView.heightAnchor constraintEqualToAnchor:container.heightAnchor],
+    ]];
 }
 
--(void)viewDidLoad{
+-(void)viewDidAppear:(BOOL)animated {
     %orig;
-
-    SPTNowPlayingViewController *controller =
-        (SPTNowPlayingViewController *)self;
-    if (![config view]) [config initializeViewWithFrame:CGRectMake(0, config.waveOffset, controller.view.bounds.size.width, controller.view.bounds.size.height)];
-    controller.mshfview = [config view];
-    [controller.mshfview setUserInteractionEnabled:NO];
-
-    [controller.view insertSubview:controller.mshfview atIndex:1];
-
-    controller.mshfview.translatesAutoresizingMaskIntoConstraints = NO;
-    [controller.mshfview.leadingAnchor constraintEqualToAnchor:controller.view.leadingAnchor].active = YES;
-    [controller.mshfview.trailingAnchor constraintEqualToAnchor:controller.view.trailingAnchor].active = YES;
-    [controller.mshfview.bottomAnchor constraintEqualToAnchor:controller.view.bottomAnchor].active = YES;
-    [controller.mshfview.heightAnchor constraintEqualToConstant:controller.mshfview.frame.size.height].active = YES;
-
-}
-
-// -(void)viewWillAppear:(BOOL)animated{
-//     [[config view] start];
-//     %orig;
-// }
-
--(void)viewDidAppear:(BOOL)animated{
-    %orig;
+    MSHFView *waveView = [config view];
     [UIView animateWithDuration:0.5 delay:0.0 usingSpringWithDamping:3.5 initialSpringVelocity:2.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        
-        [config view].center = CGPointMake([config view].center.x, [config view].frame.size.height/2 + config.waveOffset);
-        
+        waveView.transform = CGAffineTransformIdentity;
     } completion:nil];
-    
-    // [[config view] resetWaveLayers];
-     [[config view] start];
 
-    if (config.colorMode == 1) {
-        [config colorizeView:nil];
+    [waveView start];
+}
+
+-(void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    MSHFView *waveView = [config view];
+    if (waveView.superview != [self viewIfLoaded]) {
+        return;
     }
-    
-}
-
--(void)viewDidDisappear:(BOOL)animated{
-    %orig;
-    [[config view] stop];
+    [waveView stop];
+    CGFloat offsetY = CGRectGetHeight(waveView.bounds);
     [UIView animateWithDuration:0.5 delay:0.0 usingSpringWithDamping:3.5 initialSpringVelocity:2.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        [config view].center = CGPointMake([config view].center.x, [config view].frame.size.height + config.waveOffset);
-    } completion:^(BOOL finished){
-    }];
-}
-
-%end
-
-%hook SPTNowPlayingCarouselAreaViewController
-
-static CGFloat originalCenterY = 0;
-
--(void)viewWillAppear:(BOOL)animated{
-    %orig;
-    
-    CGPoint center = self.view.coverArtView.center;
-    
-    self.view.coverArtView.alpha = 0;
-    self.view.coverArtView.center = CGPointMake(center.x, originalCenterY);
-}
-
--(void)viewDidAppear:(BOOL)animated{
-    %orig;
-    
-    CGPoint center = self.view.coverArtView.center;
-    
-    if(originalCenterY == 0){
-        originalCenterY = center.y;
-    }
-    
-    [UIView animateWithDuration:0.5 delay:0.0 usingSpringWithDamping:3.5 initialSpringVelocity:2.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.view.coverArtView.alpha = 1.0;
-        self.view.coverArtView.center = CGPointMake(center.x, originalCenterY * 0.8);
-    } completion:^(BOOL finished){
-        if(self.view.coverArtView.center.y != originalCenterY * 0.8){    //  For some reason I can't explain
-            [UIView animateWithDuration:0.25 delay:0.0 usingSpringWithDamping:3.5 initialSpringVelocity:2.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-                self.view.coverArtView.center = CGPointMake(center.x, originalCenterY * 0.8);
-            } completion:nil];
-        }
-    }];
-}
-
--(void)viewWillDisappear:(BOOL)animated{
-    %orig;
-    
-    CGPoint center = self.view.coverArtView.center;
-    
-    [UIView animateWithDuration:0.5 delay:0.0 usingSpringWithDamping:3.5 initialSpringVelocity:2.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.view.coverArtView.alpha = 0;
-        self.view.coverArtView.center = CGPointMake(center.x, originalCenterY);
+        waveView.transform = CGAffineTransformMakeTranslation(0, offsetY);
     } completion:nil];
 }
 
 %end
+
 %end
 
 %ctor{
     config = [[MSHFConfig alloc] initWithAppName:@"Spotify"];
-    
-    if(config.enabled){
-        config.waveOffsetOffset = 520;
 
-        Class nowPlayingViewControllerClass =
-            objc_getClass("NowPlaying_ViewImpl.NowPlayingViewController");
-        if (!nowPlayingViewControllerClass) {
-            nowPlayingViewControllerClass =
-                objc_getClass("SPTNowPlayingViewController");
+    if (config.enabled) {
+        config.waveOffsetOffset = 520;
+        if (config.colorMode == 0) {
+            artworkQueue = dispatch_queue_create("com.ryannair05.mitsuhasix.artwork",
+                                                 DISPATCH_QUEUE_SERIAL);
+            %init(ArtworkColor);
         }
         %init(MitsuhaVisuals,
-              SPTNowPlayingViewController = nowPlayingViewControllerClass);
+              SPTNowPlayingViewController =
+                  objc_getClass("NowPlaying_ViewImpl.NowPlayingViewController")
+                      ?: objc_getClass("SPTNowPlayingViewController"));
     }
 }

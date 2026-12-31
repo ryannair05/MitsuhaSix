@@ -9,45 +9,18 @@
 #import <MitsuhaForever/MSHFConfig.h>
 #import <AVKit/AVKit.h>
 #import <objc/runtime.h>
+#import <os/availability.h>
 
-@interface SPTNowPlayingCoverArtImageView : UIImageView
--(void)setImage:(UIImage *)image;
--(void)readjustWaveColor;
-
+/// Part of MediaPlayer, not of Spotify. "15.0" means 15.0 or earlier.
+API_AVAILABLE(ios(15.0))
+@interface MPNowPlayingInfoCenterArtworkContext : NSObject
+- (void)setArtworkData:(NSData *)data;
 @end
 
-@interface SPTNowPlayingContentCell : UIView
-
-@property(retain, nonatomic) UIImage *cellContentRepresentation;
-
-@end
-
-@interface SPTNowPlayingCoverArtView : UIView
-
-@end
-
-@interface SPTNowPlayingCarouselContentUnitView : UIView
-
-@property(retain, nonatomic) SPTNowPlayingCoverArtView *coverArtView; // @synthesize coverArtView=_coverArtView;
-
-@end
-
-@interface SPTNowPlayingCarouselAreaViewController : UIViewController
-
-@property(retain, nonatomic) SPTNowPlayingCarouselContentUnitView *view; // @dynamic view;
-
-@end
-
-@interface SPTNowPlayingModel : NSObject
-- (void)player:(id)arg1 stateDidChange:(id)arg2 fromState:(id)arg3;
-- (void)updateWithPlayerState:(id)arg1;
-
--(void)applyColorChange;
-
-@end
+// Spotify's own classes change with its version, not with iOS's, so they carry no
+// availability. docs/ios-compatibility.md lists where they were seen.
 
 @interface SPTNowPlayingViewController : UIViewController
-@property (retain,nonatomic) MSHFView *mshfview;
 @end
 
 @interface SPTVideoDisplayView : UIView

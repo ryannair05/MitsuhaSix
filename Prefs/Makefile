@@ -1,14 +1,14 @@
 ARCHS = arm64 arm64e
 
-export TARGET = iphone:16.5:15.0
-
 include $(THEOS_MAKE_PATH)/common.mk
 
 BUNDLE_NAME = MitsuhaSixPrefs
-$(BUNDLE_NAME)_FILES = MSHFPrefsListController.m MSHFAppPrefsListController.m
+$(BUNDLE_NAME)_FILES = $(wildcard *.m)
+$(BUNDLE_NAME)_CFLAGS = -DMSHF_VERSION='"$(shell sed -n 's/^Version: //p' ../control)"'
 $(BUNDLE_NAME)_INSTALL_PATH = /Library/PreferenceBundles
-$(BUNDLE_NAME)_LIBRARIES = colorpicker mitsuhaforever
-$(BUNDLE_NAME)_PRIVATE_FRAMEWORKS = Preferences
+$(BUNDLE_NAME)_LIBRARIES = mitsuhaforever
+$(BUNDLE_NAME)_FRAMEWORKS = CoreServices
+$(BUNDLE_NAME)_PRIVATE_FRAMEWORKS = Preferences SpringBoardServices FrontBoardServices
 
 include $(THEOS_MAKE_PATH)/bundle.mk
 

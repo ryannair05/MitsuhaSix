@@ -1,87 +1,182 @@
 #import "Tweak.h"
-#import <MediaRemote/MediaRemote.h>
+#import <objc/runtime.h>
 
 static MSHFConfig *mshConfig;
+static NSInteger viewIndex = 1;
+static __weak MSHFView *homeScreenView;
+static BOOL homeViewAppeared = NO;
+static BOOL homeIconContentHidden = NO;
+static BOOL homeCoverSheetPresented = NO;
+static BOOL homeFrontDisplayActive = NO;
+static BOOL homeReportedVisible = NO;
 
-%group SBMediaHook
-%hook SBMediaController
+/// What can cover the home screen without hiding it.
+typedef NS_OPTIONS(NSUInteger, MSHFHomeScreenCover) {
+    MSHFHomeScreenCoverControlCenter = 1 << 0,
+    MSHFHomeScreenCoverKeyboard = 1 << 1,
+};
+static MSHFHomeScreenCover homeCovers;
 
--(void)setNowPlayingInfo:(id)arg1 {
-    %orig;
-    MRMediaRemoteGetNowPlayingInfo(dispatch_get_main_queue(), ^(CFDictionaryRef information) {
-        if (information && CFDictionaryContainsKey(information, kMRMediaRemoteNowPlayingInfoArtworkData)) {
-            [mshConfig colorizeView:[UIImage imageWithData:(__bridge NSData*)CFDictionaryGetValue(information, kMRMediaRemoteNowPlayingInfoArtworkData)]];
-        }
-    });
+static void MSHFSetHomeScreenCover(MSHFHomeScreenCover cover, BOOL present) {
+    homeCovers = present ? homeCovers | cover : homeCovers & ~cover;
+    MSHFSetSpringBoardSurfaceCovered(homeScreenView, homeCovers != 0);
 }
+
+static BOOL MSHFQueryCoverSheetPresented(void) {
+    // SBCoverSheetPresentationManager knows, too, but has no shared one in iOS 27.
+    return [[%c(SBLockScreenManager) sharedInstanceIfExists] isLockScreenVisible];
+}
+
+static void MSHFReevaluateHomeScreenVisibility(void) {
+    MSHFView *view = homeScreenView;
+    const BOOL visible = homeViewAppeared && !homeIconContentHidden &&
+                         !homeCoverSheetPresented && !homeFrontDisplayActive;
+    if (visible == homeReportedVisible) {
+        return;
+    }
+    homeReportedVisible = visible;
+    MSHFSetSpringBoardSurfaceVisible(view, visible);
+}
+
+%group HomeScreenOcclusion
+%hook SpringBoard
+
+-(void)frontDisplayDidChange:(id)frontDisplay {
+    %orig;
+    homeFrontDisplayActive = (frontDisplay != nil);
+    MSHFReevaluateHomeScreenVisibility();
+}
+
+%end
+
+%hook SBControlCenterController
+
+-(void)_didPresent {
+    %orig;
+    MSHFSetHomeScreenCover(MSHFHomeScreenCoverControlCenter, YES);
+}
+
+-(void)_willDismiss {
+    %orig;
+    MSHFSetHomeScreenCover(MSHFHomeScreenCoverControlCenter, NO);
+}
+
 %end
 %end
 
-%hook SBIconController
+%group HomeScreen
+%hook MSHFHomeScreenController
 
 %property (strong,nonatomic) MSHFView *mshfView;
-%property (assign,nonatomic) BOOL mshfSurfaceVisible;
 
 -(void)viewDidLoad {
     %orig;
-    if (![mshConfig view]) {
-        self.mshfView = [mshConfig initializeViewWithFrame:self.view.bounds];
-    } else {
-        self.mshfView = [mshConfig view];
-    }
-    
-    [[self view] insertSubview:self.mshfView atIndex:1];
+    MSHFView *waves = [mshConfig view] ?: [mshConfig initializeViewWithFrame:CGRectZero];
+    UIView *container = [self view];
+    [self setMshfView:waves];
+    homeScreenView = waves;
+    homeCoverSheetPresented = MSHFQueryCoverSheetPresented();
 
-    self.mshfView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.mshfView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor].active = YES;
-    [self.mshfView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor].active = YES;
-    [self.mshfView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor].active = YES;
-    [NSLayoutConstraint constraintWithItem:self.mshfView attribute:NSLayoutAttributeTop relatedBy:NSLayoutRelationEqual toItem:self.view attribute:NSLayoutAttributeBottom multiplier:0.75 constant:0].active = YES;
+    [container insertSubview:waves atIndex:viewIndex];
+    waves.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [waves.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
+        [waves.trailingAnchor constraintEqualToAnchor:container.trailingAnchor],
+        [waves.bottomAnchor constraintEqualToAnchor:container.bottomAnchor],
+        [NSLayoutConstraint constraintWithItem:waves
+                                     attribute:NSLayoutAttributeTop
+                                     relatedBy:NSLayoutRelationEqual
+                                        toItem:container
+                                     attribute:NSLayoutAttributeBottom
+                                    multiplier:0.75
+                                      constant:0],
+    ]];
+}
+
+-(void)setIconContentHidden:(BOOL)hidden {
+    %orig;
+    homeIconContentHidden = hidden;
+    MSHFReevaluateHomeScreenVisibility();
 }
 
 -(void)viewIsAppearing:(BOOL)animated {
     %orig;
-    if (!self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = YES;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, YES);
-    }
+    homeScreenView = [self mshfView];
+    homeViewAppeared = YES;
+    homeCoverSheetPresented = MSHFQueryCoverSheetPresented();
+    MSHFSetHomeScreenCover(homeCovers, NO);
+    MSHFReevaluateHomeScreenVisibility();
 }
 
 -(void)viewWillDisappear:(BOOL)animated {
     %orig;
-    if (self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = NO;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
-    }
+    homeViewAppeared = NO;
+    MSHFReevaluateHomeScreenVisibility();
 }
 
 -(void)dealloc {
-    if (self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = NO;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
+    if (homeScreenView == [self mshfView]) {
+        homeViewAppeared = NO;
+        MSHFReevaluateHomeScreenVisibility();
+        homeScreenView = nil;
     }
     %orig;
 }
 
 %end
-
-static void loadPrefs(CFNotificationCenterRef center, void *observer,
-                      CFStringRef name, const void *object,
-                      CFDictionaryRef userInfo) {
-    [mshConfig reload];
-}
+%end
 
 %ctor{
-    %init(SBMediaHook);
-
     mshConfig = [[MSHFConfig alloc] initWithAppName:@"HomeScreen"];
     if (!mshConfig.enabled) {
         return;
     }
-    MSHFStartSpringBoardPlaybackCoordinator();
-    CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(), NULL, loadPrefs,
-        CFSTR("com.ryannair05.mitsuhasix/ReloadPrefs"), NULL,
-        CFNotificationSuspensionBehaviorCoalesce);
-    %init;
+    MSHFRegisterSpringBoardConfig(mshConfig);
+
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:@"SBCoverSheetDidPresentNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                      homeCoverSheetPresented = YES;
+                      MSHFReevaluateHomeScreenVisibility();
+                    }];
+    [center addObserverForName:@"SBCoverSheetWillDismissNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                      homeCoverSheetPresented = NO;
+                      MSHFReevaluateHomeScreenVisibility();
+                    }];
+    [center addObserverForName:@"SBCoverSheetDidDismissNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                      homeCoverSheetPresented = NO;
+                      MSHFReevaluateHomeScreenVisibility();
+                    }];
+
+    // Spotlight announces nothing itself, and its keyboard lies over the waves.
+    [center addObserverForName:UIKeyboardDidShowNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                      MSHFSetHomeScreenCover(MSHFHomeScreenCoverKeyboard, YES);
+                    }];
+    [center addObserverForName:UIKeyboardWillHideNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                      MSHFSetHomeScreenCover(MSHFHomeScreenCoverKeyboard, NO);
+                    }];
+
+    %init(HomeScreenOcclusion);
+
+    // SBIconController: UIViewController -> NSObject in iOS 17.0
+    Class homeScreenClass = objc_getClass("SBIconController");
+    if (![homeScreenClass isSubclassOfClass:[UIViewController class]]) {
+        homeScreenClass = objc_getClass("SBHomeScreenViewController");
+        viewIndex = 0; // its icons are at 0 here
+    }
+    %init(HomeScreen, MSHFHomeScreenController = homeScreenClass);
 }

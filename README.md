@@ -1,4 +1,4 @@
-# Mitsuha Forever - Universal iOS Music Visualizer
+# Mitsuha 6 - Universal iOS Music Visualizer
 
 This is a fork of a Nepeta's excellent tweak - [MitsuhaInfinity](https://github.com/Nepeta/MitsuhaInfinity) with support for iOS 15 and up, bug fixes and new features
 
@@ -25,15 +25,17 @@ If your device is not jailbroken, please refer to this link to get started: http
 
 ## Compatibility
 
-### Supported apps
+### Where the waves are
 
+* Home screen
+* Lock screen, and its media player
+* Control Center's media controls
 * Apple Music
 * Spotify
-* iOS audio player notification (global)
 
 ### Supported iOS versions and devices
 
-* Expected to be compatible with iPhone, iPad, and iPod touch running iOS 15.0 to 26.5. 
+* Expected to be compatible with iPhone, iPad, and iPod touch running iOS 15.0 and later. 
 
 ## Bugs
 

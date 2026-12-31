@@ -6,66 +6,59 @@
 //  Copyright © 2017 c0ldra1n. All rights reserved.
 //
 
-
 #import <MitsuhaForever/MSHFConfig.h>
 
-#define ChromaflowDylibFile                                                    \
-  @"/var/jb/Library/MobileSubstrate/DynamicLibraries/chromaflow.dylib"
+#import "PrivateAPI.h"
 
-/// Starts the SpringBoard-only MediaRemote/display eligibility coordinator.
-FOUNDATION_EXPORT void MSHFStartSpringBoardPlaybackCoordinator(void);
+// PlaybackCoordinator.m. Call all of it on the main thread.
 
 /// Reports surface visibility. Playback eligibility remains coordinator-owned.
 FOUNDATION_EXPORT void MSHFSetSpringBoardSurfaceVisible(MSHFView *view,
                                                         BOOL visible);
 
-@interface ChromaFlowColorManager : NSObject
-@property(nonatomic, strong) UIColor *primaryColor;
+/// Reports that something translucent, such as Control Center, covers a visible
+/// surface. Its waves then hold still instead of being blurred anew every frame.
+FOUNDATION_EXPORT void MSHFSetSpringBoardSurfaceCovered(MSHFView *view,
+                                                        BOOL covered);
+
+/// Reloads a config when its preferences change and colors its waves like the
+/// artwork, for as long as the config exists. Register once per configuration.
+FOUNDATION_EXPORT void MSHFRegisterSpringBoardConfig(MSHFConfig *config);
+
+// Stand-ins for classes that differ between iOS versions. The constructors map
+// them to the real ones.
+
+/// The lock screen's Live Activity row.
+@interface MSHFActivityItemViewController : UIViewController
+@property(retain, nonatomic) MSHFView *mshfView;
+@property(nonatomic) BOOL mshfSurfaceVisible;
+- (BOOL)mshfIsMediaPlayer;
+- (void)mshfHideWaves;
 @end
 
-@interface MRUArtworkView : UIView
-@property (nonatomic,retain) UIImage * artworkImage;
+/// The view controller that owns the home screen's icons.
+@interface MSHFHomeScreenController : UIViewController
+@property(retain, nonatomic) MSHFView *mshfView;
 @end
 
-@interface MRUNowPlayingViewController : UIViewController
-@property (nonatomic,readonly) MRUArtworkView * artworkView;
+/// Control Center's media tile from iOS 18 on.
+@interface MSHFMediaModuleController : UIViewController
 @end
 
-@interface MRUCoverSheetViewController : UIViewController
-@property (nonatomic,retain) MRUNowPlayingViewController *nowPlayingViewController;
+/// The second one in iOS 18.4 and 18.5.
+@interface MSHFNewMediaModuleController : UIViewController
+@end
+
+/// One player inside it, from iOS 18.4 on.
+@interface MSHFMediaTile : UIView
+@end
+
+@interface MRUCoverSheetViewController (Mitsuha)
 @property(retain, nonatomic) MSHFView *mshfView;
 @property(nonatomic) BOOL mshfSurfaceVisible;
 @end
 
-@interface CSMediaControlsViewController : UIViewController
-@property(retain, nonatomic) MSHFView *mshfView;
-@end
-
-@interface MRPlatterViewController : UIViewController
-@property(retain, nonatomic) MSHFView *mshfView;
-@end
-
-
-
-@interface MediaControlsInteractionRecognizer : UIGestureRecognizer
-@end
-
-@interface CSFixedFooterViewController : UIViewController
-
+@interface CSFixedFooterViewController (Mitsuha)
 @property(strong, nonatomic) MSHFView *mshfView;
-@property(nonatomic) BOOL mshfSurfaceVisible;
-
-@end
-
-@interface MRUControlCenterViewController : UIViewController
-@property (nonatomic,retain) MSHFView * mshfView;     
-@end
-
-@interface MRUControlCenterView : UIView
-@property (nonatomic, strong, readwrite) UIView *contentView;
-@end
-
-@interface SBIconController : UIViewController
-@property (nonatomic,retain) MSHFView * mshfView;     
 @property(nonatomic) BOOL mshfSurfaceVisible;
 @end

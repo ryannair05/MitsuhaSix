@@ -1,338 +1,211 @@
 #import "MSHFPrefsListController.h"
+#import "MSHFArt.h"
+#import "MSHFPreviewView.h"
+#import "MSHFSurfaceController.h"
 
-@implementation MSHFPrefsListController
-- (instancetype)init {
-    self = [super init];
+static NSString *const MSHFRespringRow = @"Respring";
+static NSString *const MSHFAudioRow = @"Audio";
+static NSString *const MSHFResetAllRow = @"ResetAll";
+static const CGFloat MSHFBannerHeight = 210;
 
-    if (self) {
-        UIBarButtonItem *respringItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"Apply" style:UIBarButtonItemStylePlain target:self action:@selector(respring:)];
-        self.navigationItem.rightBarButtonItem = respringItem;
+@implementation MSHFPrefsListController {
+    UIView *_header;
+    MSHFBannerView *_banner;
+    NSArray<NSString *> *_linkRows;
+}
 
-		UINavigationBarAppearance *scrollEdgeAppearance = [[UINavigationBarAppearance alloc] init];
-		[scrollEdgeAppearance configureWithOpaqueBackground];
-		self.navigationItem.scrollEdgeAppearance = scrollEdgeAppearance;
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Mitsuha 6";
+    // The banner has the name. The title is for the next page's back button.
+    self.navigationItem.titleView = [[UIView alloc] init];
 
-		self.headerView = [[UIView alloc] initWithFrame:CGRectMake(0,0,200,200)];
+    _banner = [[MSHFBannerView alloc] init];
+    _header = [[UIView alloc] init];
+    [_header addSubview:_banner];
+    self.tableView.tableHeaderView = _header;
+    [self buildRows];
+}
 
-		#ifdef THEOS_PACKAGE_INSTALL_PREFIX
-		UIImageView *headerImageView = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:@"/var/jb/Library/PreferenceBundles/MitsuhaSixPrefs.bundle/Banner.png"]];
-		#else
-		UIImageView *headerImageView = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:@"/Library/PreferenceBundles/MitsuhaSixPrefs.bundle/Banner.png"]];
-		#endif
-        headerImageView.contentMode = UIViewContentModeScaleAspectFill;
-        headerImageView.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.headerView addSubview:headerImageView];
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UITableView *table = self.tableView;
+    const CGFloat width = CGRectGetWidth(table.bounds);
+    if (CGRectGetWidth(_header.frame) != width || CGRectGetHeight(_header.frame) == 0) {
+        _header.frame = CGRectMake(0, 0, width, MSHFBannerHeight + 12);
+        _banner.frame = CGRectMake(0, 0, width, MSHFBannerHeight);
+        table.tableHeaderView = _header;
+    }
+}
 
-		UILabel *titleLabel = [self createLabelWithFontSize:36 weight:UIFontWeightBold];
-        titleLabel.text = @"Mitsuha Six";
+- (UITableViewCell *)cellWithText:(NSString *)text
+                             more:(NSString *)more
+                            image:(UIImage *)image {
+    UITableViewCell *cell =
+        [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                               reuseIdentifier:nil];
+    UIListContentConfiguration *content =
+        [UIListContentConfiguration subtitleCellConfiguration];
+    content.text = text;
+    content.secondaryText = more;
+    content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    content.textToSecondaryTextVerticalPadding = 2;
+    content.image = image;
+    content.imageToTextPadding = 14;
+    NSDirectionalEdgeInsets margins = content.directionalLayoutMargins;
+    margins.top = margins.bottom = 10;
+    content.directionalLayoutMargins = margins;
+    cell.contentConfiguration = content;
+    return cell;
+}
 
-        UILabel *versionLabel = [self createLabelWithFontSize:18 weight:UIFontWeightRegular];
-        versionLabel.text = @"Version 2.0.0";
+- (void)addButton:(NSString *)row
+            title:(NSString *)title
+            color:(UIColor *)color
+           action:(void (^)(void))action {
+    UITableViewCell *cell =
+        [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                               reuseIdentifier:nil];
+    cell.textLabel.text = title;
+    cell.textLabel.textColor = color;
+    [self addRow:row cell:cell action:action];
+}
 
-        UILabel *authorLabel = [self createLabelWithFontSize:12 weight:UIFontWeightLight];
-        authorLabel.text = @"By Ryan Nair";
+/// The process that captures audio, unless a respring restarts it anyway.
+static NSString *MSHFAudioProcess(void) {
+    if (@available(iOS 18, *)) {
+        return nil;
+    }
+    if (@available(iOS 17, *)) {
+        return @"audiomxd";
+    }
+    return @"mediaserverd";
+}
 
-        [headerImageView addSubview:titleLabel];
-        [headerImageView addSubview:versionLabel];
-        [headerImageView addSubview:authorLabel];
-
-		[NSLayoutConstraint activateConstraints:@[
-            [headerImageView.topAnchor constraintEqualToAnchor:self.headerView.topAnchor],
-            [headerImageView.leadingAnchor constraintEqualToAnchor:self.headerView.leadingAnchor],
-            [headerImageView.trailingAnchor constraintEqualToAnchor:self.headerView.trailingAnchor],
-            [headerImageView.bottomAnchor constraintEqualToAnchor:self.headerView.bottomAnchor],
-			[titleLabel.centerXAnchor constraintEqualToAnchor:headerImageView.centerXAnchor],
-			[titleLabel.topAnchor constraintEqualToAnchor:headerImageView.topAnchor constant:25],
-			[versionLabel.centerXAnchor constraintEqualToAnchor:headerImageView.centerXAnchor],
-			[versionLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:10],
-			[authorLabel.centerXAnchor constraintEqualToAnchor:headerImageView.centerXAnchor],
-       		[authorLabel.topAnchor constraintEqualToAnchor:versionLabel.bottomAnchor constant:5]
-        ]];
-
-		// Work in progress
-		// MSHFJelloView *waveView = [[MSHFJelloView alloc] initWithFrame:headerImageView.bounds audioSource:nil];
-		// [waveView.displayLink setPaused:false];
-		// dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-		// 	char bufferData[1024];
-		// 	while (true) {
-		// 		for (int i = 0; i < 1024; i++) {
-		// 			bufferData[i] = (float)arc4random_uniform(2001) / 1000.0f;
-		// 		}
-		// 		[waveView updateBuffer:(float *)bufferData withLength:1024];
-		// 		usleep(10000);
-		// 	}
-		// });
-		// [headerImageView addSubview:waveView];
+- (void)buildRows {
+    __weak typeof(self) weakSelf = self;
+    for (MSHFSurface *surface in MSHFSurface.allSurfaces) {
+        UITableViewCell *cell = [self cellWithText:surface.title
+                                              more:nil
+                                             image:MSHFSurfaceIcon(surface)];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        [self addRow:surface.name
+                cell:cell
+              action:^{
+                [weakSelf.navigationController
+                    pushViewController:[[MSHFSurfaceController alloc]
+                                           initWithSurface:surface]
+                              animated:YES];
+              }];
     }
 
-    return self;
-}
-
-- (UILabel *)createLabelWithFontSize:(CGFloat)fontSize weight:(UIFontWeight)weight {
-    UILabel *label = [[UILabel alloc] init];
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.textAlignment = NSTextAlignmentCenter;
-    label.font = [UIFont systemFontOfSize:fontSize weight:weight];
-    label.textColor = [UIColor whiteColor];
-    label.backgroundColor = [UIColor clearColor];
-    return label;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    tableView.tableHeaderView = self.headerView;
-    return [super tableView:tableView cellForRowAtIndexPath:indexPath];
-}
-
-- (NSArray *)specifiers {
-    if(!_specifiers) {
-        _specifiers = [self loadSpecifiersFromPlistName:@"Prefs" target:self];
+    NSArray<NSArray<NSString *> *> *links = @[
+        @[
+            @"Source Code", @"Report a problem or take part",
+            @"https://github.com/ryannair05/MitsuhaSix"
+        ],
+        @[
+            @"Donate to Ryan Nair", @"Develops Mitsuha Six",
+            @"https://paypal.me/ryannair05"
+        ],
+        @[
+            @"Donate to c0ldra1n", @"Made the first Mitsuha, for iOS 9 and 10",
+            @"https://www.paypal.me/c0ldra1n"
+        ],
+    ];
+    NSMutableArray<NSString *> *linkRows = [NSMutableArray array];
+    for (NSArray<NSString *> *link in links) {
+        UITableViewCell *cell = [self cellWithText:link[0] more:link[1] image:nil];
+        UIImageView *arrow = [[UIImageView alloc]
+            initWithImage:[UIImage
+                               systemImageNamed:@"arrow.up.right"
+                              withConfiguration:
+                                  [UIImageSymbolConfiguration
+                                      configurationWithPointSize:13
+                                                          weight:
+                                                              UIImageSymbolWeightSemibold]]];
+        arrow.tintColor = UIColor.tertiaryLabelColor;
+        cell.accessoryView = arrow;
+        [linkRows addObject:link[0]];
+        [self addRow:link[0]
+                cell:cell
+              action:^{
+                [UIApplication.sharedApplication openURL:[NSURL URLWithString:link[2]]
+                                                 options:@{}
+                                       completionHandler:nil];
+              }];
     }
-    return _specifiers;
-}
+    _linkRows = linkRows;
 
-- (void)loadFromSpecifier:(PSSpecifier *)specifier {
-    _specifiers = [self loadSpecifiersFromPlistName:@"Prefs" target:self];
-
-    NSFileManager *manager = [NSFileManager defaultManager];
-    NSString *directory = MSHFAppSpecifiersDirectory;
-    NSArray *appPlists = [manager contentsOfDirectoryAtPath:directory error:nil];
-    NSMutableArray *appSpecifiers = [NSMutableArray new];
-    
-    for (NSString *filename in appPlists) {
-        NSString *path = [directory stringByAppendingPathComponent:filename];
-        NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:path];
-
-        if (plist) {
-            NSString *name = plist[@"name"] ?: [filename stringByReplacingOccurrencesOfString:@".plist" withString:@""];
-            NSString *title = plist[@"title"] ?: name;
-            PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title target:nil set:nil get:nil detail:[MSHFAppPrefsListController class] cell:2 edit:nil];
-            [spec setProperty:name forKey:@"MSHFApp"];
-            
-            if (plist[@"important"]) {
-                [appSpecifiers insertObject:spec atIndex:0];
-            } else {
-				[appSpecifiers addObject:spec];
-            }
-        }
+    [self addButton:MSHFRespringRow
+              title:@"Respring"
+              color:UIColor.mshf_coral
+             action:^{
+               MSHFRespring();
+             }];
+    NSString *audioProcess = MSHFAudioProcess();
+    if (audioProcess) {
+        [self addButton:MSHFAudioRow
+                  title:[@"Restart " stringByAppendingString:audioProcess]
+                  color:UIColor.mshf_coral
+                 action:^{
+                   MSHFRestartProcess(audioProcess);
+                 }];
     }
+    [self addButton:MSHFResetAllRow
+              title:@"Restore All Defaults"
+              color:UIColor.systemRedColor
+             action:^{
+               [weakSelf confirm:@"Restore the defaults everywhere and respring?"
+                          button:@"Restore and Respring"
+                            from:MSHFResetAllRow
+                          action:^{
+                            [MSHFSettings.sharedSettings resetAll];
+                            MSHFRespring();
+                          }];
+             }];
+}
 
-    for (PSSpecifier *spec in [appSpecifiers reverseObjectEnumerator]) {
-        [self insertSpecifier:spec afterSpecifierID:@"apps"];
+- (NSString *)summaryOf:(MSHFSurface *)surface {
+    MSHFSettings *settings = MSHFSettings.sharedSettings;
+    if (![[settings valueOf:MSHFEnabled on:surface] boolValue]) {
+        return @"Off";
     }
-
-    [self setTitle:@"Mitsuha 6"];
-    [self.navigationItem setTitle:@"Mitsuha 6"];
+    NSArray<NSString *> *styles = @[ @"Wave", @"Bars", @"Line", @"Dots", @"Siri" ];
+    NSArray<NSString *> *colors =
+        @[ @"in the artwork’s color", @"in Siri’s colors", @"in your color" ];
+    const NSUInteger style = [[settings valueOf:MSHFStyle on:surface] unsignedIntegerValue];
+    const NSUInteger color =
+        [[settings valueOf:MSHFColorMode on:surface] unsignedIntegerValue];
+    return [NSString stringWithFormat:@"%@ %@", styles[MIN(style, styles.count - 1)],
+                                      colors[MIN(color, colors.count - 1)]];
 }
 
-- (void)setSpecifier:(PSSpecifier *)specifier {
-	[self loadFromSpecifier:specifier];
-	[super setSpecifier:specifier];
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-	[super viewWillAppear:animated];
-
-    self.table.separatorColor = [UIColor colorWithWhite:0 alpha:0];
-
-    UIWindow *keyWindow = self.view.window ?: self.navigationController.view.window;
-        
-	keyWindow.tintColor = [UIColor colorWithRed:238.0f / 255.0f
-											green:100.0f / 255.0f
-											blue:92.0f / 255.0f
-											alpha:1]; 
-
-    [UISwitch appearanceWhenContainedInInstancesOfClasses:@[self.class]].onTintColor = [UIColor colorWithRed:238.0f / 255.0f
-                                            green:100.0f / 255.0f
-                                            blue:92.0f / 255.0f
-                                            alpha:1]; 
-}
-
-- (void)viewDidDisappear:(BOOL)animated {
-	[super viewDidDisappear:animated];
-
-	UIWindow *keyWindow = self.view.window ?: self.navigationController.view.window;
-	keyWindow.tintColor = nil;
-}
-
-- (void)resetPrefs:(id)sender {	
-	NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.ryannair05.mitsuhasix"];
-	[defaults removePersistentDomainForName:@"com.ryannair05.mitsuhasix"];
-
-    [self respring:sender];
-}
-
-- (bool)shouldReloadSpecifiersOnResume {
-    return NO;
-}
-
-- (void)respring:(id)sender {
-	pid_t pid;
-    const char* args[] = {"killall", "backboardd", NULL};
-	#ifdef THEOS_PACKAGE_INSTALL_PREFIX
-	posix_spawn(&pid, "/var/jb/usr/bin/killall", NULL, NULL, (char* const*)args, NULL);
-	#else
-	posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char* const*)args, NULL);
-	#endif
-}
-
-- (void)restartmsd:(id)sender {
-	pid_t pid;
-    const char* args[] = {"killall", "mediaserverd", NULL};
-	#ifdef THEOS_PACKAGE_INSTALL_PREFIX
-	posix_spawn(&pid, "/var/jb/usr/bin/killall", NULL, NULL, (char* const*)args, NULL);
-	#else
-	posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char* const*)args, NULL);
-	#endif
-}
-@end
-
-@implementation MSHFTintedTableCell
-
-- (void)tintColorDidChange {
-	[super tintColorDidChange];
-
-	self.textLabel.textColor = [UIColor colorWithRed: 0.93 green: 0.39 blue: 0.36 alpha: 1.00];
-	self.textLabel.highlightedTextColor = [UIColor colorWithRed: 0.93 green: 0.39 blue: 0.36 alpha: 1.00];
-}
-
-- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
-	[super refreshCellContentsWithSpecifier:specifier];
-
-	self.textLabel.textColor = [UIColor colorWithRed: 0.93 green: 0.39 blue: 0.36 alpha: 1.00];
-	self.textLabel.highlightedTextColor = [UIColor colorWithRed: 0.93 green: 0.39 blue: 0.36 alpha: 1.00];
-}
-
-@end
-
-@implementation MSHFLinkTableCell
-
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier specifier:(PSSpecifier *)specifier {
-	self = [super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseIdentifier specifier:specifier];
-
-	if (self) {
-		_avatarURL = [NSURL URLWithString:specifier.properties[@"avatarURL"]];
-
-		self.selectionStyle = UITableViewCellSelectionStyleBlue;
-
-		#ifdef THEOS_PACKAGE_INSTALL_PREFIX
-        UIImageView *imageView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"/var/jb/Library/PreferenceBundles/MitsuhaSixPrefs.bundle/safari.png"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
-		#else
-		UIImageView *imageView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"/Library/PreferenceBundles/MitsuhaSixPrefs.bundle/safari.png"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
-		#endif
-		imageView.tintColor = [UIColor systemGray3Color];
-		self.accessoryView = imageView;
-
-		self.detailTextLabel.text = specifier.properties[@"subtitle"] ?: @"";
-		self.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-
-			self.specifier = specifier;
-			if (self.shouldShowAvatar) {
-				CGFloat size = 29.f;
-
-			UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, [UIScreen mainScreen].scale);
-			specifier.properties[@"iconImage"] = UIGraphicsGetImageFromCurrentImageContext();
-			UIGraphicsEndImageContext();
-
-			avatarView = [[UIView alloc] initWithFrame:self.imageView.bounds];
-			avatarView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-			avatarView.backgroundColor = [UIColor colorWithWhite:0.9f alpha:1];
-			avatarView.userInteractionEnabled = NO;
-			avatarView.clipsToBounds = YES;
-			[self.imageView addSubview:avatarView];
-
-			avatarImageView = [[UIImageView alloc] initWithFrame:avatarView.bounds];
-			avatarImageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-			avatarImageView.alpha = 0;
-			avatarImageView.userInteractionEnabled = NO;
-			avatarImageView.layer.minificationFilter = kCAFilterTrilinear;
-			[avatarView addSubview:avatarImageView];
-
-			[self loadAvatarIfNeeded];
-
-			avatarView.layer.cornerRadius = size / 2;
-		}
-	}
-
-	return self;
-}
-
-
-#pragma mark - Avatar
-
-- (UIImage *)avatarImage {
-	return avatarImageView.image;
-}
-
-- (void)setAvatarImage:(UIImage *)avatarImage {
-	avatarImageView.image = avatarImage;
-
-	if (avatarImageView.alpha == 0) {
-		[UIView animateWithDuration:0.15 animations:^{
-			avatarImageView.alpha = 1;
-		}];
-	}
-}
-
-- (BOOL)shouldShowAvatar {
-	return self.specifier.properties[@"showAvatar"] || self.specifier.properties[@"avatarURL"] != nil;
-}
-
-- (void)loadAvatarIfNeeded {
-	if (_avatarURL == nil || self.avatarImage != nil) {
-		return;
-	}
-}
-- (void)setSelected:(BOOL)arg1 animated:(BOOL)arg2
-{
-    if (arg1) [[UIApplication sharedApplication] openURL:[NSURL URLWithString:self.specifier.properties[@"url"]] options:@{} completionHandler:nil];
-}
-@end
-
-@implementation MSHFTwitterCell
-
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier specifier:(PSSpecifier *)specifier {
-    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier];
-
-    if (self) {
-        UIImageView *imageView = (UIImageView *)self.accessoryView;
-		#ifdef THEOS_PACKAGE_INSTALL_PREFIX
-        imageView.image = [[UIImage imageNamed:@"/var/jb/Library/PreferenceBundles/MitsuhaSixPrefs.bundle/twitter.png"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-		#else
-		imageView.image = [[UIImage imageNamed:@"/Library/PreferenceBundles/MitsuhaSixPrefs.bundle/twitter.png"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-		#endif
-        
-        [imageView sizeToFit];
-
-        _user = [specifier.properties[@"user"] copy];
-        NSAssert(_user, @"User name not provided");
-
-        specifier.properties[@"url"] = [@"https://mobile.twitter.com/" stringByAppendingString:_user];
-
-        self.detailTextLabel.text = [@"@" stringByAppendingString:_user];
-
-        [self loadAvatarIfNeeded];
+- (void)settingsDidChange {
+    NSMutableArray<NSString *> *surfaceRows = [NSMutableArray array];
+    for (MSHFSurface *surface in MSHFSurface.allSurfaces) {
+        [surfaceRows addObject:surface.name];
+        UITableViewCell *cell = [self cellForRow:surface.name];
+        UIListContentConfiguration *content =
+            (UIListContentConfiguration *)cell.contentConfiguration;
+        content.secondaryText = [self summaryOf:surface];
+        cell.contentConfiguration = content;
     }
-
-    return self;
-}
-
-#pragma mark - Avatar
-
-- (BOOL)shouldShowAvatar {
-	return YES;
-}
-
-- (void)loadAvatarIfNeeded {
-	if (!_user || self.avatarImage) {
-		return;
-	}
-
-	[UIImage _loadImageFromURL:[NSURL URLWithString:@"https://pbs.twimg.com/profile_images/1161080936836018176/4GUKuGlb_200x200.jpg"] completionHandler:^(UIImage *image) {
-		dispatch_async(dispatch_get_main_queue(), ^{
-			self.avatarImage = image;
-		});
-	}];
+    NSMutableArray<NSString *> *tools = [@[ MSHFRespringRow ] mutableCopy];
+    if (MSHFAudioProcess()) {
+        [tools addObject:MSHFAudioRow];
+    }
+    [tools addObject:MSHFResetAllRow];
+    [self showSections:@[
+        [MSHFSection sectionWithHeader:@"Waves" footer:nil rows:surfaceRows],
+        [MSHFSection sectionWithHeader:@"Support" footer:nil rows:_linkRows],
+        [MSHFSection sectionWithHeader:@"Troubleshooting"
+                                footer:@"Mitsuha and Mitsuha 2 by c0ldra1n\n"
+                                       @"Mitsuha XI and Mitsuha Infinity by Nepeta\n"
+                                       @"Mitsuha Forever by ConorTheDev\n"
+                                       @"Siri style and colors by biD3V"
+                                  rows:tools],
+    ]];
 }
 
 @end

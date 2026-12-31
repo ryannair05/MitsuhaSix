@@ -1,30 +1,29 @@
 #import "Tweak.h"
-#import <MediaRemote/MediaRemote.h>
-#import <dlfcn.h>
 #import <objc/runtime.h>
 
-static MSHFConfig *SBconfig = NULL;
-static MSHFConfig *SBLSconfig = NULL;
+static MSHFConfig *SBconfig;
+static MSHFConfig *SBLSconfig;
 
-%group MitsuhaVisualsNotification
-
-%hook SBMediaController
-
--(void)setNowPlayingInfo:(NSDictionary *)arg1 {
-    %orig;
-
-    MRMediaRemoteGetNowPlayingInfo(dispatch_get_main_queue(), ^(CFDictionaryRef information) {
-        if (information && CFDictionaryContainsKey(information, kMRMediaRemoteNowPlayingInfoArtworkData)) {
-            UIImage *imageToColor = [UIImage imageWithData:(__bridge NSData*)CFDictionaryGetValue(information, kMRMediaRemoteNowPlayingInfoArtworkData)];
-
-            [SBLSconfig colorizeView:imageToColor];
-        }
-    });
+static MSHFView *MSHFViewOf(MSHFConfig *config) {
+    return config.view ?: [config initializeViewWithFrame:CGRectZero];
 }
 
-%end
+/// Puts waves behind everything else in a container, from `top` down.
+static void MSHFFillFromTop(MSHFView *waves, UIView *container, NSLayoutConstraint *top) {
+    [NSLayoutConstraint activateConstraints:@[
+        [waves.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
+        [waves.trailingAnchor constraintEqualToAnchor:container.trailingAnchor],
+        [waves.bottomAnchor constraintEqualToAnchor:container.bottomAnchor],
+        top,
+    ]];
+}
 
-%end 
+static void MSHFAddPlayerWaves(MSHFView *waves, UIView *player) {
+    waves.translatesAutoresizingMaskIntoConstraints = NO;
+    [player insertSubview:waves atIndex:0];
+    MSHFFillFromTop(waves, player,
+                    [waves.topAnchor constraintEqualToAnchor:player.centerYAnchor]);
+}
 
 %group ios15SB
 %hook MRUCoverSheetViewController
@@ -34,66 +33,88 @@ static MSHFConfig *SBLSconfig = NULL;
 
 -(void)viewDidLoad {
     %orig;
-
-    if (![SBconfig view]) {
-        self.mshfView = [SBconfig initializeViewWithFrame:CGRectZero];
-    } else {
-        self.mshfView = [SBconfig view];
-    }
-
-    [self.view insertSubview:self.mshfView atIndex:0];
-
-    // Unfortunately, this causes the top view to be clipped so it is not sufficient
-    // self.mshfView.layer.cornerRadius = 18;
-    // self.mshfView.layer.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-    // self.mshfView.layer.masksToBounds = true;
-    self.mshfView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.mshfView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor].active = YES;
-    [self.mshfView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor].active = YES;
-    [self.mshfView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor].active = YES;
-    [self.mshfView.topAnchor constraintEqualToAnchor:self.view.centerYAnchor].active = YES;
-
-    MRUArtworkView *artworkView = self.nowPlayingViewController.artworkView;
-    [artworkView addObserver:self forKeyPath:@"artworkImage" options:NSKeyValueObservingOptionNew context:NULL];
-}
-
--(void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
-    if ([keyPath isEqualToString:@"artworkImage"]) {
-        UIImage *imageToColor = change[NSKeyValueChangeNewKey];
-        if ([imageToColor isKindOfClass:[UIImage class]]) {
-            [SBconfig colorizeView:imageToColor];
-            [SBLSconfig colorizeView:imageToColor];
-        }
-    }
-    else {
-        %orig;
-    }
+    self.mshfView = MSHFViewOf(SBconfig);
+    MSHFAddPlayerWaves(self.mshfView, self.view);
 }
 
 -(void)dealloc {
     if (self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = NO;
         MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
     }
-    [self.nowPlayingViewController.artworkView removeObserver:self forKeyPath:@"artworkImage"];
     %orig;
 }
 
--(void)viewIsAppearing:(BOOL)animated {
+// Not viewIsAppearing:, which iOS 15 calls only after the lock screen came down.
+-(void)viewWillAppear:(BOOL)animated {
     %orig;
-    if (!self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = YES;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, YES);
-    }
+    self.mshfSurfaceVisible = YES;
+    MSHFSetSpringBoardSurfaceVisible(self.mshfView, YES);
 }
 
 -(void)viewDidDisappear:(BOOL)animated{
     %orig;
-    if (self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = NO;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
+    self.mshfSurfaceVisible = NO;
+    MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
+}
+%end
+
+%end
+
+// The media player as a Live Activity, instead of an MRUCoverSheetViewController.
+%group MediaActivity
+
+%hook MSHFActivityItemViewController
+
+%property (retain,nonatomic) MSHFView *mshfView;
+%property (assign,nonatomic) BOOL mshfSurfaceVisible;
+
+/// Every Live Activity has such a row. Only the media player's gets waves.
+%new
+-(BOOL)mshfIsMediaPlayer {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+    // CSActivityItemViewController.activityHostViewController ->
+    // CSActivityViewController.hostViewController in iOS 26.0
+    ACUISActivityHostViewController *host =
+        [self respondsToSelector:@selector(hostViewController)]
+            ? [(CSActivityViewController *)self hostViewController]
+            : [(CSActivityItemViewController *)self activityHostViewController];
+    return [host.activitySceneDescriptor.activityDescriptor.platterTargetBundleIdentifier
+        isEqualToString:@"com.apple.MediaRemoteUI"];
+#pragma clang diagnostic pop
+}
+
+-(void)viewIsAppearing:(BOOL)animated {
+    %orig;
+    if ([self mshfView].superview != [self view] && [self mshfIsMediaPlayer]) {
+        [self setMshfView:MSHFViewOf(SBconfig)];
+        MSHFAddPlayerWaves([self mshfView], [self view]);
+    }
+    if ([self mshfView]) {
+        [self setMshfSurfaceVisible:YES];
+        MSHFSetSpringBoardSurfaceVisible([self mshfView], YES);
     }
 }
+
+/// A newer row may have taken over the shared view.
+%new
+-(void)mshfHideWaves {
+    if ([self mshfSurfaceVisible] && [self mshfView].superview == [self viewIfLoaded]) {
+        MSHFSetSpringBoardSurfaceVisible([self mshfView], NO);
+    }
+    [self setMshfSurfaceVisible:NO];
+}
+
+-(void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    [self mshfHideWaves];
+}
+
+-(void)dealloc {
+    [self mshfHideWaves];
+    %orig;
+}
+
 %end
 
 %end
@@ -107,40 +128,57 @@ static MSHFConfig *SBLSconfig = NULL;
 
 -(void)viewDidLoad {
     %orig;
-    if (![SBLSconfig view]) {
-        self.mshfView = [SBLSconfig initializeViewWithFrame:CGRectZero];
-    } else {
-        self.mshfView = [SBLSconfig view];
+    MSHFView *waves = MSHFViewOf(SBLSconfig);
+    self.mshfView = waves;
+    waves.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view insertSubview:waves atIndex:0];
+    MSHFFillFromTop(waves, self.view,
+                    [NSLayoutConstraint constraintWithItem:waves
+                                                 attribute:NSLayoutAttributeTop
+                                                 relatedBy:NSLayoutRelationEqual
+                                                    toItem:self.view
+                                                 attribute:NSLayoutAttributeBottom
+                                                multiplier:0.75
+                                                  constant:0]);
+}
+
+// The footer is the rearmost view in iOS 18 but above the list, and so above the
+// media player, in iOS 27. Keep the waves behind the list.
+-(void)viewIsAppearing:(BOOL)animated {
+    %orig;
+    MSHFView *waves = self.mshfView;
+    UIView *container = self.view.superview;
+    if (waves.superview != self.view) {
+        return;
     }
-    
-    [self.view insertSubview:self.mshfView atIndex:0];
-    
-    self.mshfView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.mshfView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor].active = YES;
-    [self.mshfView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor].active = YES;
-    [self.mshfView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor].active = YES;
-    [NSLayoutConstraint constraintWithItem:self.mshfView attribute:NSLayoutAttributeTop relatedBy:NSLayoutRelationEqual toItem:self.view attribute:NSLayoutAttributeBottom multiplier:0.75 constant:0].active = YES;
+    for (UIView *sibling in container.subviews) {
+        if (sibling == self.view) {
+            return;
+        }
+        if ([sibling isKindOfClass:[UIScrollView class]]) {
+            [container insertSubview:waves belowSubview:sibling];
+            MSHFFillFromTop(waves, container,
+                            [waves.heightAnchor constraintEqualToAnchor:container.heightAnchor
+                                                             multiplier:0.25]);
+            return;
+        }
+    }
 }
 
 -(void)viewWillAppear:(BOOL)animated{
     %orig;
-    if (!self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = YES;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, YES);
-    }
+    self.mshfSurfaceVisible = YES;
+    MSHFSetSpringBoardSurfaceVisible(self.mshfView, YES);
 }
 
 -(void)viewDidDisappear:(BOOL)animated{
     %orig;
-    if (self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = NO;
-        MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
-    }
+    self.mshfSurfaceVisible = NO;
+    MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
 }
 
 -(void)dealloc {
     if (self.mshfSurfaceVisible) {
-        self.mshfSurfaceVisible = NO;
         MSHFSetSpringBoardSurfaceVisible(self.mshfView, NO);
     }
     %orig;
@@ -151,42 +189,20 @@ static MSHFConfig *SBLSconfig = NULL;
 %end
 
 %ctor{
-    NSMutableDictionary *lockScreenPrefs = [[NSMutableDictionary alloc] init];
-    NSMutableDictionary *springboardPrefs = [[NSMutableDictionary alloc] init];
-    lockScreenPrefs[@"application"] = @"LockScreen";
-    springboardPrefs[@"application"] = @"Springboard";
-    NSUserDefaults *defaults = [[NSUserDefaults alloc]
-        initWithSuiteName:@"com.ryannair05.mitsuhasix"];
-    NSDictionary *allPrefs = [defaults dictionaryRepresentation];
-    for (NSString *key in allPrefs) {
-        if ([key hasPrefix:@"MSHFLockScreen"]) {
-            NSString *newKey = [key substringFromIndex:14];
-            NSString *lowerCaseKey = [[[newKey substringToIndex:1]
-                lowercaseString]
-                stringByAppendingString:[newKey substringFromIndex:1]];
-            lockScreenPrefs[lowerCaseKey] = allPrefs[key];
-        } else if ([key hasPrefix:@"MSHFSpringboard"]) {
-            NSString *newKey = [key substringFromIndex:15];
-            NSString *lowerCaseKey = [[[newKey substringToIndex:1]
-                lowercaseString]
-                stringByAppendingString:[newKey substringFromIndex:1]];
-            springboardPrefs[lowerCaseKey] = allPrefs[key];
-        }
-    }
-
-    SBLSconfig = [[MSHFConfig alloc] initWithDictionary:lockScreenPrefs];
-    SBconfig = [[MSHFConfig alloc] initWithDictionary:springboardPrefs];
-
-    if (SBLSconfig.enabled || SBconfig.enabled) {
-        MSHFStartSpringBoardPlaybackCoordinator();
-    }
-
+    SBLSconfig = [[MSHFConfig alloc] initWithAppName:@"LockScreen"];
     if (SBLSconfig.enabled) {
+        MSHFRegisterSpringBoardConfig(SBLSconfig);
         %init(ios13SBLS);
     }
+    SBconfig = [[MSHFConfig alloc] initWithAppName:@"Springboard"];
     if (SBconfig.enabled) {
+        MSHFRegisterSpringBoardConfig(SBconfig);
         %init(ios15SB);
-    } else if (SBLSconfig.enabled && SBLSconfig.colorMode == 0) {
-        %init(MitsuhaVisualsNotification);
+        // CSActivityItemViewController -> CSActivityListItemViewController in iOS 26.0
+        Class activityItemClass = objc_getClass("CSActivityListItemViewController")
+            ?: objc_getClass("CSActivityItemViewController");
+        if (activityItemClass) {
+            %init(MediaActivity, MSHFActivityItemViewController = activityItemClass);
+        }
     }
 }

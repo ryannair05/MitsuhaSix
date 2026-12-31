@@ -1,3 +1,5 @@
 /.theos
 obj
 .DS_Store
+.mcp.json
+packages/*.deb
